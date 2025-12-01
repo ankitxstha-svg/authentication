@@ -25,7 +25,7 @@ app.use(
   resave: false,
   saveUninitialized: true,
   cookie: {
-    maxAge: 1000 * 60,
+    maxAge: 1000 * 60 *60,
     httpOnly: true,
     secure: false,
     sameSite: "lax"
@@ -58,6 +58,7 @@ app.get("/register", (req, res) => {
 app.post("/register", async (req, res) => {
   const username = req.body.username;
   const password = req.body.password;
+  const secret = req.body.secret;
 
   try {
     const response = await query("SELECT * FROM users where username = ($1);", [username]);
@@ -69,7 +70,7 @@ app.post("/register", async (req, res) => {
           if(err){
             console.error("error registering: ", err);
           }else{
-            const response = await query("INSERT INTO users (username, password) VALUES ($1, $2) RETURNING *;",[username, hash]);
+            const response = await query("INSERT INTO users (username, password, secret) VALUES ($1, $2, $3) RETURNING *;",[username, hash, secret]);
             const user = response.rows[0];
 
             req.login(user, (err) => {
@@ -174,7 +175,7 @@ passport.use("google",new GoogleStrategy({
       let result = await query("SELECT * FROM users WHERE username = $1;",[profile.emails[0].value]);
 
       if(result.rowCount > 0){
-        console.log(profile.emails[0], " alreade exist");
+        console.log(profile.emails[0], " already exist");
         return cb(null, result.rows[0]);
       }else{
         const newUser = await query("INSERT into users (google_id,username) VALUES ($1,$2) RETURNING *;", [profile.id, profile.emails[0].value] );
@@ -190,9 +191,38 @@ passport.use("google",new GoogleStrategy({
 
 app.get("/secrets", (req, res)=>{
   if(req.isAuthenticated()){
-    res.render("secrets.ejs")
+    console.log("secret of the user: ", req.user.secrets);
+    res.render("secrets.ejs", {secret : req.user.secrets,
+      id: req.user.id
+     })
   }else{
     res.redirect("/login");
+  }
+});
+
+app.post("/updateSecret", async (req, res)=>{
+  try {
+    const secrets = req.body.secret;
+    const id = req.body.id;
+
+    console.log(secrets, id);
+
+    if(!secrets || secrets.trim() === ""){
+      return res.status(400).json({error: "Secret cannot be empty"});
+    }
+
+    const result = await query("UPDATE users SET secrets = $1 where id = $2;", [secrets, id]);
+    
+    const updatedUser = await query("SELECT * from users WHERE id = $1;", [id]);
+
+    req.login(updatedUser.rows[0], (err) => {
+      if(err) console.log(err);
+      else res.redirect("/secrets");
+    })
+
+  } catch (error) {
+    console.log(error);
+    res.status(500).json({error: "internal server error"});
   }
 });
 
