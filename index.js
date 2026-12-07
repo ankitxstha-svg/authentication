@@ -7,27 +7,50 @@ import passport from "passport";
 import { Strategy as LocalStrategy } from "passport-local";
 import { Strategy as FacebookStrategy } from 'passport-facebook';
 import { Strategy as GoogleStrategy } from 'passport-google-oauth20';
+import dotenv from "dotenv";
+
+dotenv.config({ quiet: true });
 
 const app = express();
-const port = 3000;
-const saltRounds = 2;
+const port = process.env.PORT || 3000;
+const saltRounds = 10;
+const baseUrl = process.env.BASE_URL || `http://localhost:${port}`;
+const isProduction = process.env.NODE_ENV === "production";
+
+// Social login is optional: it is only turned on when its keys are in .env
+const googleEnabled = Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
+const facebookEnabled = Boolean(process.env.FB_APP_ID && process.env.FB_APP_SECRET);
+
+if (!process.env.SESSION_SECRET) {
+  console.warn("SESSION_SECRET is not set in .env - using a temporary development secret");
+}
+
+// needed so secure cookies work behind a hosting proxy (e.g. Render)
+app.set("trust proxy", 1);
 
 app.set("view engine", "ejs");
 
 app.use(bodyParser.urlencoded({ extended: true }));
 app.use(express.static("public"));
 
+// make the social login flags available to every view
+app.use((req, res, next) => {
+  res.locals.googleEnabled = googleEnabled;
+  res.locals.facebookEnabled = facebookEnabled;
+  next();
+});
+
 
 //creating session
 app.use(
   session({
-  secret:"TOPSECRETWORD",
+  secret: process.env.SESSION_SECRET || "dev-only-secret-change-me",
   resave: false,
-  saveUninitialized: true,
+  saveUninitialized: false,
   cookie: {
     maxAge: 1000 * 60 *60,
     httpOnly: true,
-    secure: false,
+    secure: isProduction,
     sameSite: "lax"
   }
 }))
@@ -64,21 +87,18 @@ app.post("/register", async (req, res) => {
     const response = await query("SELECT * FROM users where username = ($1);", [username]);
 
     if(response.rowCount > 0){
-      res.send("email already exist");
+      res.send("Email already exists. <a href='/login'>Log in instead</a>");
     }else{
-        bcrypt.hash(password, saltRounds, async (err, hash) => {
-          if(err){
-            console.error("error registering: ", err);
-          }else{
-            const response = await query("INSERT INTO users (username, password, secret) VALUES ($1, $2, $3) RETURNING *;",[username, hash, secret]);
-            const user = response.rows[0];
+        const hash = await bcrypt.hash(password, saltRounds);
+        const response = await query("INSERT INTO users (username, password, secrets) VALUES ($1, $2, $3) RETURNING *;",[username, hash, secret]);
+        const user = response.rows[0];
 
-            req.login(user, (err) => {
-              console.log("success");
-              res.redirect("/secrets");
-            })
-
-        }
+        req.login(user, (err) => {
+          if (err) {
+            console.error("error logging in after register: ", err);
+            return res.redirect("/login");
+          }
+          res.redirect("/secrets");
         });
       }
   
@@ -88,16 +108,21 @@ app.post("/register", async (req, res) => {
   }
 });
 
-app.get('/auth/facebook', passport.authenticate('facebook', {scope: ['profile','email']}));
+// if a social login is not configured, send the user back to the login page
+function requireProvider(enabled) {
+  return (req, res, next) => (enabled ? next() : res.redirect("/login"));
+}
 
-app.get("/auth/google", passport.authenticate('google', {scope: ['profile','email']}));
+app.get('/auth/facebook', requireProvider(facebookEnabled), passport.authenticate('facebook', {scope: ['email']}));
 
-app.get('/auth/facebook/callback', passport.authenticate("facebook", {
+app.get("/auth/google", requireProvider(googleEnabled), passport.authenticate('google', {scope: ['profile','email']}));
+
+app.get('/auth/facebook/callback', requireProvider(facebookEnabled), passport.authenticate("facebook", {
   successRedirect: "/secrets",
   failureRedirect: "/login"
 }));
 
-app.get('/auth/google/callback', passport.authenticate("google", {
+app.get('/auth/google/callback', requireProvider(googleEnabled), passport.authenticate("google", {
   successRedirect: "/secrets",
   failureRedirect: "/login"
 }));
@@ -128,7 +153,8 @@ passport.use(new LocalStrategy(async function verify(username, password, cb){
         }
       })
     }else{
-      return cb("user not found");
+      // unknown email: fail the login normally instead of throwing an error
+      return cb(null, false);
     }
 
   } catch (error) {
@@ -136,11 +162,11 @@ passport.use(new LocalStrategy(async function verify(username, password, cb){
   }
 }));
 
-passport.use("facebook",new FacebookStrategy({
+if (facebookEnabled) passport.use("facebook",new FacebookStrategy({
 
   clientID: process.env.FB_APP_ID ,
   clientSecret: process.env.FB_APP_SECRET ,
-  callbackURL: 'http://localhost:3000/auth/facebook/callback',
+  callbackURL: `${baseUrl}/auth/facebook/callback`,
   profileFields: ['id','email']
 
 } ,async (accessToken, refreshToken, profile, cb) => {
@@ -164,18 +190,17 @@ passport.use("facebook",new FacebookStrategy({
 
 } ));
 
-passport.use("google",new GoogleStrategy({
+if (googleEnabled) passport.use("google",new GoogleStrategy({
 
   clientID: process.env.GOOGLE_CLIENT_ID,
   clientSecret: process.env.GOOGLE_CLIENT_SECRET,
-  callbackURL: "http://localhost:3000/auth/google/callback"},
+  callbackURL: `${baseUrl}/auth/google/callback`},
 
   async(accessToken, refreshToken, profile, cb)=>{
     try {
       let result = await query("SELECT * FROM users WHERE username = $1;",[profile.emails[0].value]);
 
       if(result.rowCount > 0){
-        console.log(profile.emails[0], " already exist");
         return cb(null, result.rows[0]);
       }else{
         const newUser = await query("INSERT into users (google_id,username) VALUES ($1,$2) RETURNING *;", [profile.id, profile.emails[0].value] );
@@ -191,21 +216,24 @@ passport.use("google",new GoogleStrategy({
 
 app.get("/secrets", (req, res)=>{
   if(req.isAuthenticated()){
-    console.log("secret of the user: ", req.user.secrets);
-    res.render("secrets.ejs", {secret : req.user.secrets,
-      id: req.user.id
-     })
+    res.render("secrets.ejs", {
+      secret: req.user.secrets,
+      username: req.user.username
+    });
   }else{
     res.redirect("/login");
   }
 });
 
 app.post("/updateSecret", async (req, res)=>{
+  // only a logged-in user can update, and only their own secret
+  if (!req.isAuthenticated()) {
+    return res.redirect("/login");
+  }
+
   try {
     const secrets = req.body.secret;
-    const id = req.body.id;
-
-    console.log(secrets, id);
+    const id = req.user.id; // taken from the session, not the form, so users can't edit someone else's secret
 
     if(!secrets || secrets.trim() === ""){
       return res.status(400).json({error: "Secret cannot be empty"});
@@ -234,5 +262,5 @@ passport.deserializeUser((user, cb) => {
 });
 
 app.listen(port, () => {
-  console.log(`Server running on port ${port}`);
+  console.log(`Server running on ${baseUrl}`);
 });

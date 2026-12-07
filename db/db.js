@@ -2,17 +2,23 @@ import pkg from 'pg';
 import dotenv from 'dotenv';
 
 //parsing data from dotenv file
-dotenv.config();
+dotenv.config({ quiet: true });
 
 const{Pool} = pkg;
 
-const pool = new Pool({
-    host: process.env.DB_HOST,
-    user: process.env.DB_USER,
-    password: process.env.DB_PASSWORD,
-    database: process.env.DB_NAME,
-    port: Number(process.env.DB_PORT || 5432)
-});
+// Use DATABASE_URL when hosted (e.g. Neon/Render), otherwise the separate local settings
+const pool = process.env.DATABASE_URL
+    ? new Pool({
+        connectionString: process.env.DATABASE_URL,
+        ssl: { rejectUnauthorized: false }
+    })
+    : new Pool({
+        host: process.env.DB_HOST,
+        user: process.env.DB_USER,
+        password: process.env.DB_PASSWORD,
+        database: process.env.DB_NAME,
+        port: Number(process.env.DB_PORT || 5432)
+    });
 
 //error handling for idle clients
 pool.on("error", (err, client)=>{

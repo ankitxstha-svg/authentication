@@ -22,23 +22,16 @@
           </form>
 
          
-          <button type="button" class="btn btn-primary"><a href="/auth/facebook" style="color: white;">Login with Facebook</a></button>
-          <button type="button" class="btn btn-secondary"><a href="/auth/google" style="color: white;">Login with google</a></button>
+          <% if (facebookEnabled) { %>
+            <a href="/auth/facebook" class="btn btn-primary mt-3">Continue with Facebook</a>
+          <% } %>
+          <% if (googleEnabled) { %>
+            <a href="/auth/google" class="btn btn-secondary mt-3">Continue with Google</a>
+          <% } %>
 
         </div>
       </div>
     </div>
-
-    <!-- <div class="col-sm-4">
-      <div class="card">
-        <div class="card-body">
-          <a class="btn btn-block" href="/auth/google" role="button">
-            <i class="fab fa-google"></i>
-            Sign In with Google
-          </a>
-        </div>
-      </div>
-    </div> -->
 
   </div>
 </div>
