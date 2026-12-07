@@ -2,7 +2,7 @@
 
 A full-stack login and registration app. Users sign up with email and password (or Google / Facebook), stay logged in with a session, and can view and update their own private "secret".
 
-**Live demo:** _add your Render link here_
+**Live demo:** https://authentication-11m0.onrender.com (free hosting: the first visit can take up to a minute to wake up)
 
 <!-- Add screenshots: create a /screenshots folder, then uncomment
 ![Login page](screenshots/login.png)
